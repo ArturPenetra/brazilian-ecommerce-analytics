@@ -99,7 +99,50 @@ class OlistAnalyticsPipeline:
         for i, v in enumerate(ranking_atraso['late']):
             plt.text(v + 3, i, str(int(v)), va='center', fontsize=10)
 
-        plt.savefig('../Output/ranking_dias_atraso.png')
+        plt.savefig('../Output/ranking_dias_atraso_absoluto.png')
+        plt.show()
+        projeto.rankingAtrasoEntregaPercent()
+
+    def rankingAtrasoEntregaPercent(self):
+        query = """
+                SELECT 
+                c.customer_state AS state,
+                SUM(CASE 
+                    WHEN JULIANDAY(o.order_delivered_customer_date) - JULIANDAY(o.order_estimated_delivery_date) > 0 
+                    THEN 1
+                    ELSE 0 
+                END) AS late,
+                COUNT(o.order_id) AS amount
+                FROM orders AS o
+                JOIN customers AS c 
+                    ON o.customer_id = c.customer_id
+                WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+                GROUP BY state
+                ORDER BY late DESC;
+                """
+        df = pd.read_sql(query, self.conn)
+        df['percent'] = (100*df['late'])/df['amount']
+        df = df.sort_values('percent', ascending=False)
+
+        sns.set_theme(style="whitegrid")
+        plt.figure(figsize=(16, 6))
+
+        ax = sns.barplot(data=df, x='state', y='percent', palette='Reds_r', hue='state', legend=False)
+
+        plt.title('Percentual de Pedidos com Atraso na Entrega por Estado', fontsize=20, fontweight='bold', loc='left', pad=25)
+        plt.xlabel('Estado (UF)', fontsize=12)
+        plt.ylabel('Percentual de Atraso (%)', fontsize=12)
+
+        for p in ax.patches:
+            ax.annotate(f'{p.get_height():.1f}%', 
+                        (p.get_x() + p.get_width() / 2., p.get_height()), 
+                        ha='center', va='center', 
+                        xytext=(0, 8), 
+                        textcoords='offset points',
+                        fontsize=10, color='#333333')
+
+        sns.despine(left=True)
+        plt.savefig('../Output/ranking_dias_atraso_percentual.png')
         plt.show()
 
     def analisePrincipioPareto(self):
@@ -114,45 +157,21 @@ class OlistAnalyticsPipeline:
         """
         df = pd.read_sql(query, self.conn)
 
+        total_categorias = df['category'].count()
+        df['percent_quant'] = (1/total_categorias)*100
 
         top_10 = df.head(17).copy()
         o_resto = df.iloc[17:].copy()
-        
+                
         linha_outros = pd.DataFrame({
             'category': ['Outros'],
-            'revenue': [o_resto['revenue'].sum()]
+            'revenue': [o_resto['revenue'].sum()],
+            'percent_quant' : ((total_categorias-17)/total_categorias)*100
         })
-        
         df = pd.concat([top_10, linha_outros], ignore_index=True)
 
         total_geral = df['revenue'].sum()
         df['percent_cum'] = (df['revenue'].cumsum() / total_geral) * 100
-
-        fig, ax1 = plt.subplots(figsize=(15, 8))
-
-        cores = sns.color_palette('viridis', 17).as_hex()
-        cores.append('#d3d3d3')
-
-        sns.barplot(x='category', y='revenue', data=df, palette=cores, ax=ax1)
-        ax1.set_ylabel('Faturamento (R$)', fontsize=12, fontweight='bold')
-        ax1.set_xlabel('Categorias', fontsize=12)
-        plt.xticks(rotation=45, ha='right')
-
-        ax2 = ax1.twinx()
-        ax2.plot(df['category'], df['percent_cum'], color='#e74c3c', marker='o', ms=8, linewidth=2)
-        ax2.set_ylabel('Porcentagem Acumulada (%)', fontsize=12, fontweight='bold', color='#e74c3c')
-        ax2.tick_params(axis='y', labelcolor='#e74c3c')
-        ax2.set_ylim(0, 110)
-
-        ax2.axhline(80, color='#2c3e50', linestyle='--', alpha=0.5)
-        ax2.text(0, 82, 'Corte 80%', color='#2c3e50', fontweight='bold')
-
-        plt.title('Pareto de Faturamento', fontsize=18, fontweight='bold', pad=20)
-        ax1.grid(axis='y', alpha=0.2)
-        
-        plt.tight_layout()
-        plt.savefig('../Output/pareto_faturamento.png')
-        plt.show()
 
     def densidadeClientes(self):
         query = """
